@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="color-scheme" content="dark" />
-    <title>Vicious Spread — Shotgun Comparison</title>
+    <title>Vicious Spread — Weapon Comparison</title>
     <style>
       :root {
         --bg: #101315;
@@ -481,7 +481,7 @@
       .weapons {
         grid-area: weapons;
         display: grid;
-        grid-template-columns: repeat(var(--weapon-count, 4), minmax(0, 1fr));
+        grid-template-columns: repeat(var(--weapon-count, 5), minmax(0, 1fr));
         gap: var(--gap);
         min-width: 0;
       }
@@ -632,6 +632,9 @@
       .weapon-rank .rank-buttons button {
         padding: 7px 0;
         font-size: 10px;
+      }
+      .weapon-rank .fire-modes {
+        grid-template-columns: 1fr 1fr;
       }
       .riven-heading {
         display: flex;
@@ -922,7 +925,7 @@
         }
         .plot-toolbar {
           display: flex;
-          flex-direction: column;
+          flex-flow: column nowrap;
           align-items: stretch;
           padding: 12px;
           gap: 12px;
@@ -1066,7 +1069,7 @@
         }
       }
       @media (max-width: 479px) {
-        .weapon-rank .rank-buttons {
+        .weapon-rank .rank-buttons:not(.fire-modes) {
           grid-template-columns: repeat(4, minmax(0, 1fr));
         }
       }
@@ -1296,7 +1299,7 @@
                 </button>
               </div>
               <div class="plot-meta">
-                <span class="baseline-label">Dashed: no Vicious Spread</span
+                <span class="baseline-label">Dashed: unmodded spread</span
                 ><span class="plot-scale" id="plotScale">Shared scale</span>
                 <div class="toolbar-actions">
                   <button type="button" class="tiny-button" id="restore">
@@ -1338,7 +1341,7 @@
               <canvas
                 id="plot"
                 role="img"
-                aria-label="Shotgun spread comparison. Numeric results and controls are available below."
+                aria-label="Weapon spread comparison. Numeric results and controls are available below."
               ></canvas>
               <div id="empty" class="empty" hidden>
                 <strong>Select a weapon below</strong
@@ -1374,7 +1377,18 @@
         // Configuration and calculator state.
         const TAU = Math.PI * 2;
         const DRONE_RADIUS_M = 1;
-        const RANK_COUNT = 7;
+        const VICIOUS_SPREAD = {
+          name: "Vicious Spread",
+          maxRank: 5,
+          angle: (base, steps) => base * (1 + steps * 0.1),
+          bonus: (steps) => `+${steps * 10}%`,
+        };
+        const HEAVY_CALIBER = {
+          name: "Heavy Caliber",
+          maxRank: 10,
+          angle: (base, steps) => base + steps * 0.27,
+          bonus: (steps) => `+${fmt(steps * 0.27, 2)}°`,
+        };
         const PLAYBACK_INTERVAL_MS = 50;
         const MAX_DPR = 2;
         const VIEWPORT_INSET = 6;
@@ -1383,7 +1397,8 @@
         const compactLayout = window.matchMedia(
           "(max-width: 1100px), (hover: none) and (pointer: coarse)",
         );
-        const RIVEN_BASE_VALUES = { multishot: 119.7, fireRate: 89.9999982 };
+        const SHOTGUN_RIVEN = { multishot: 119.7, fireRate: 89.9999982 };
+        const RIFLE_RIVEN = { multishot: 89.9999982, fireRate: 60.03 };
         const RIVEN_FORMAT_FACTORS = { "2p1n": 1.2375, "3p1n": 0.9375 };
         const RIVEN_FIELDS = [
           {
@@ -1420,7 +1435,7 @@
             id: "kohm",
             name: "Kohm",
             mode: "Fully spooled",
-            randomSpread: true,
+            pattern: "random",
             pellets: 12,
             baseRate: 11 / 3,
             disposition: 1.2,
@@ -1459,6 +1474,27 @@
             barrel: 5,
             pelletsPerBarrelStack: 0.05,
           },
+          {
+            id: "perigale",
+            name: "Perigale",
+            mode: "Four-round burst. Shared mod percentages apply as equivalent bonuses.",
+            pattern: "horizontal",
+            pellets: 1,
+            burstSize: 4,
+            baseRate: 2,
+            burstDelay: 0.04,
+            disposition: 1.2,
+            angle: 25,
+            scopedAngle: 0.14,
+            scoped: false,
+            spreadMod: HEAVY_CALIBER,
+            defaultRank: HEAVY_CALIBER.maxRank,
+            rivenBase: RIFLE_RIVEN,
+            rivenFormat: "2p1n",
+            riven: 147,
+            rivenRate: 98.1,
+            color: "#70cce7",
+          },
         ];
         const $ = (id) => document.getElementById(id);
         const shell = document.querySelector(".shell");
@@ -1488,6 +1524,10 @@
           seed: 43271,
         };
         const weapons = DEFINITIONS.map((d, index) => ({
+          spreadMod: VICIOUS_SPREAD,
+          pattern: "radial",
+          rivenBase: SHOTGUN_RIVEN,
+          burstSize: 1,
           ...d,
           index,
           enabled: true,
@@ -1532,11 +1572,19 @@
             maximumFractionDigits: n,
             minimumFractionDigits: n,
           });
-        const spreadBonus = (rank) => (rank < 0 ? 0 : (rank + 1) * 0.1);
         const rankName = (rank) => (rank < 0 ? "Off" : `R${rank}`);
-        const radius = (angle, rank) =>
-          state.distance *
-          Math.tan((angle * (1 + spreadBonus(rank)) * Math.PI) / 180);
+        const sweepWeapon = () => weapons.find((w) => w.id === state.sweep);
+        const rankCount = (w) => w.spreadMod.maxRank + 2;
+        const spreadAngle = (w, rank) =>
+          w.spreadMod.angle(w.scoped ? w.scopedAngle : w.angle, rank + 1);
+        const radius = (w, rank) =>
+          state.distance * Math.tan((spreadAngle(w, rank) * Math.PI) / 180);
+        const angleLabel = (w, angle) =>
+          fmt(angle, w.spreadMod === HEAVY_CALIBER ? 2 : 1) + "°";
+        const widthLabel = (w, r) =>
+          2 * r < 0.01
+            ? fmt(2000 * r) + " mm"
+            : fmt(2 * r, w.scoped ? 2 : 1) + " m";
 
         // Desktop fits one viewport; compact layouts keep controls at their natural size.
         let fitFrame = 0,
@@ -1553,8 +1601,7 @@
               shell.style.removeProperty(property);
             const cardWidth = ui.get(weapons[0].id).article.clientWidth;
             const plotWidth = $("weapons").clientWidth - 2;
-            const cols = rankColumns(plotWidth);
-            const rows = Math.ceil(RANK_COUNT / cols);
+            const { cols, rows } = rankGrid(plotWidth);
             const plotHeight =
               state.view === "ranks"
                 ? rows * Math.min(360, Math.ceil(plotWidth / cols + 66))
@@ -1582,9 +1629,14 @@
           const enlargedHeight =
             (clamp(availableHeight - 600, 240, 320) - 88) * 1.25 + 88;
           const plotWidth = $("weapons").clientWidth - 2;
+          const { cols, rows } = rankGrid(plotWidth);
           const plotHeight =
             state.view === "ranks"
-              ? Math.min(enlargedHeight, Math.ceil(plotWidth / RANK_COUNT + 66))
+              ? clamp(
+                  enlargedHeight,
+                  rows * 180,
+                  Math.ceil(plotWidth / cols + 66) * rows,
+                )
               : enlargedHeight;
           shell.style.setProperty("--preview-height", previewHeight + "px");
           shell.style.setProperty(
@@ -1627,26 +1679,33 @@
               w.pellets + (w.barrel ?? 0) * (w.pelletsPerBarrelStack ?? 0);
             const clipBonus =
               state.clipDelegation && w.supportsClipDelegation ? 2.25 : 0;
-            const pellets =
+            const perRound =
                 base *
                 (mods +
                   (w.overcharge ? 3.5 : 0) +
                   clipBonus +
                   (w.rivenMS ? w.riven / 100 : 0)),
-              spokes = w.randomSpread ? 0 : Math.max(1, Math.ceil(pellets));
+              pellets = perRound * w.burstSize,
+              spokes =
+                w.pattern === "radial" ? Math.max(1, Math.ceil(pellets)) : 0;
             if (w.model?.spokes !== spokes) dirtyStatic = true;
+            // One trigger pull includes the full burst and the refire delay.
+            const baseRate = w.burstDelay
+              ? 1 / (1 / w.baseRate + w.burstSize * w.burstDelay)
+              : w.baseRate;
             const fireRate =
-              w.baseRate *
+              baseRate *
               Math.max(
                 0,
                 1 +
                   (hasteBonus + fireMods + (w.rivenFR ? w.rivenRate : 0)) / 100,
               );
             w.model = {
+              perRound,
               pellets,
               spokes,
-              halfAngle: w.angle * (1 + spreadBonus(w.rank)),
-              radius: radius(w.angle, w.rank),
+              halfAngle: spreadAngle(w, w.rank),
+              radius: radius(w, w.rank),
               fireRate,
               pelletsPerSecond: pellets * fireRate,
             };
@@ -1657,9 +1716,7 @@
         }
         function rivenRange(w, stat, format) {
           const mean =
-            RIVEN_BASE_VALUES[stat] *
-            w.disposition *
-            RIVEN_FORMAT_FACTORS[format];
+            w.rivenBase[stat] * w.disposition * RIVEN_FORMAT_FACTORS[format];
           const round = (v) => Math.floor(v * 10 + 0.5 + 1e-8) / 10;
           return { low: round(mean * 0.9), high: round(mean * 1.1) };
         }
@@ -1684,11 +1741,17 @@
         function targetFor(w, rank = w.rank) {
           const rand = randomFor(state.targetSeed + w.index * 197),
             angle = rand() * TAU;
-          const outer = radius(w.angle, rank),
+          const outer = radius(w, rank),
             distance = Math.min(
               Math.max(0, outer - DRONE_RADIUS_M),
               outer * (0.78 + rand() * 0.14),
             );
+          if (w.pattern === "horizontal")
+            return {
+              x: (2 * rand() - 1) * distance,
+              y: 0,
+              radius: DRONE_RADIUS_M,
+            };
           return {
             x: Math.cos(angle) * distance,
             y: Math.sin(angle) * distance,
@@ -1709,12 +1772,20 @@
         }
         function makeShot(w, shot) {
           const rand = randomFor(shot),
-            expected = w.model.pellets;
-          const count =
-            Math.floor(expected) +
-            (rand() < expected - Math.floor(expected) ? 1 : 0);
-          const points = new Float32Array(count * (w.randomSpread ? 3 : 2));
-          if (w.randomSpread) {
+            expected = w.model.perRound,
+            whole = Math.floor(expected);
+          let count = whole * w.burstSize;
+          for (let i = 0; i < w.burstSize; i++)
+            if (rand() < expected - whole) count++;
+          if (w.pattern === "horizontal") {
+            const angles = new Float32Array(count);
+            for (let i = 0; i < count; i++) angles[i] = 2 * rand() - 1;
+            return angles;
+          }
+          const points = new Float32Array(
+            count * (w.pattern === "random" ? 3 : 2),
+          );
+          if (w.pattern === "random") {
             // Retain the cone fraction so every rank reuses the same sample.
             for (let i = 0; i < count; i++) {
               const spread = rand(),
@@ -1813,6 +1884,51 @@
         }
 
         // Weapon markup and control bindings.
+        function spreadControls(w) {
+          const label = `${w.name} ${w.spreadMod.name} rank`;
+          const ranks = Array.from({ length: rankCount(w) }, (_, i) => i - 1);
+          if (w.scopedAngle) {
+            const options = ranks
+              .map(
+                (rank) => `<option value="${rank}">${rankName(rank)}</option>`,
+              )
+              .join("");
+            return `
+              <div class="weapon-rank-heading">
+                <label for="${w.id}-rank">${w.spreadMod.name}</label>
+                <select id="${w.id}-rank" data-field="rankSelect" aria-label="${label}">${options}</select>
+              </div>
+              <div class="rank-buttons fire-modes" data-field="modes" role="group"
+                aria-label="${w.name} aiming mode">
+                <button type="button" data-mode="hip">Hip fire</button>
+                <button type="button" data-mode="scoped">Scoped</button>
+              </div>`;
+          }
+          const barrel = Number.isFinite(w.barrel)
+            ? `
+              <div class="barrel-control">
+                <label for="${w.id}-barrel">Blazing Barrel stacks</label>
+                <select id="${w.id}-barrel" data-field="barrel">
+                  ${Array.from({ length: 6 }, (_, i) => `<option${i === w.barrel ? " selected" : ""}>${i}</option>`).join("")}
+                </select>
+              </div>`
+            : "";
+          const buttons = ranks
+            .map(
+              (rank) => `
+            <button type="button" data-rank="${rank}"
+              aria-label="${w.name} ${w.spreadMod.name} ${rankName(rank)}">${rankName(rank)}</button>`,
+            )
+            .join("");
+          return `
+            <div class="weapon-rank-heading">
+              <span>${w.spreadMod.name}</span>
+              ${barrel}
+            </div>
+            <div class="rank-buttons" data-field="ranks" role="group"
+              aria-label="${label}">${buttons}
+            </div>`;
+        }
         function weaponMarkup(w) {
           const formatButtons = Object.keys(RIVEN_FORMAT_FACTORS)
             .map(
@@ -1845,22 +1961,13 @@
                 </div>
               </div>`,
           ).join("");
-          const barrelControl = Number.isFinite(w.barrel)
-            ? `
-              <div class="barrel-control">
-                <label for="${w.id}-barrel">Blazing Barrel stacks</label>
-                <select id="${w.id}-barrel" data-field="barrel">
-                  ${Array.from({ length: 6 }, (_, i) => `<option${i === w.barrel ? " selected" : ""}>${i}</option>`).join("")}
-                </select>
-              </div>`
-            : "";
-          const rankButtons = Array.from({ length: RANK_COUNT }, (_, i) => {
-            const rank = i - 1;
-            return `
-              <button type="button" data-rank="${rank}"
-                aria-pressed="${rank === w.rank}"
-                aria-label="${w.name} Vicious Spread ${rankName(rank)}">${rankName(rank)}</button>`;
-          }).join("");
+          const burst = w.burstSize > 1;
+          const pattern =
+            w.pattern === "horizontal"
+              ? `${w.burstSize}-round burst`
+              : w.pattern === "random"
+                ? "Random spread"
+                : 'Radial Lines: <strong data-stat="spokes"></strong>';
           return `
             <div class="weapon-header" title="${w.mode || "Normal fire"}">
               <label class="weapon-title">
@@ -1869,7 +1976,7 @@
               </label>
               <p class="weapon-sub">
                 <span><strong data-stat="diameter"></strong> wide at <span data-stat="distance"></span></span>
-                <span>${w.randomSpread ? "Random spread" : 'Radial Lines: <strong data-stat="spokes"></strong>'}</span>
+                <span>${pattern}</span>
               </p>
             </div>
             <div class="weapon-plot">
@@ -1880,15 +1987,15 @@
               <div class="statline">
                 <div>
                   <div class="stat-number" data-stat="pellets"></div>
-                  <div class="stat-name">Pellets / shot</div>
+                  <div class="stat-name">${burst ? "Bullets / burst" : "Pellets / shot"}</div>
                 </div>
                 <div>
                   <div class="stat-number" data-stat="pps"></div>
-                  <div class="stat-name">Pellets / sec</div>
+                  <div class="stat-name">${burst ? "Bullets" : "Pellets"} / sec</div>
                 </div>
                 <div>
                   <div class="stat-number" data-stat="fireRate"></div>
-                  <div class="stat-name">Shots / sec</div>
+                  <div class="stat-name">${burst ? "Bursts" : "Shots"} / sec</div>
                 </div>
                 <div>
                   <div class="stat-number" data-stat="spread"></div>
@@ -1907,15 +2014,7 @@
                 </div>
               </div>
               ${rivenControls}
-              <div class="weapon-rank">
-                <div class="weapon-rank-heading">
-                  <span>Vicious Spread</span>
-                  ${barrelControl}
-                </div>
-                <div class="rank-buttons" data-field="ranks" role="group"
-                  aria-label="${w.name} Vicious Spread rank">${rankButtons}
-                </div>
-              </div>
+              <div class="weapon-rank">${spreadControls(w)}</div>
             </div>`;
         }
         function createControls() {
@@ -1936,6 +2035,8 @@
               enabled: find("enabled"),
               overcharge: find("overcharge"),
               ranks: find("ranks"),
+              rankSelect: find("rankSelect"),
+              modes: find("modes"),
               rivenFormat: find("rivenFormat"),
               barrel: find("barrel"),
             };
@@ -1963,12 +2064,22 @@
               w.overcharge = refs.overcharge.checked;
               configure({ samples: true, geometry: false });
             });
-            refs.ranks.addEventListener("click", (event) => {
+            refs.rankSelect?.addEventListener("change", () => {
+              w.rank = Number(refs.rankSelect.value);
+              configure();
+            });
+            refs.modes?.addEventListener("click", (event) => {
+              const b = event.target.closest("[data-mode]");
+              if (!b) return;
+              w.scoped = b.dataset.mode === "scoped";
+              syncSpreadControls(w);
+              configure();
+            });
+            refs.ranks?.addEventListener("click", (event) => {
               const b = event.target.closest("[data-rank]");
               if (!b) return;
               w.rank = Number(b.dataset.rank);
-              for (const el of refs.ranks.children)
-                el.setAttribute("aria-pressed", String(el === b));
+              syncSpreadControls(w);
               configure();
             });
             refs.rivenFormat.addEventListener("click", (event) => {
@@ -2078,9 +2189,22 @@
           document.querySelector(".layout").dataset.view = state.view;
           $("sweepWeapon").hidden = state.view !== "ranks";
           $("sweepWeapon").value = state.sweep;
-          $("sweepWeapon").style.color = weapons.find(
-            (w) => w.id === state.sweep,
-          ).color;
+          $("sweepWeapon").style.color = sweepWeapon().color;
+        }
+        function syncSpreadControls(w) {
+          const el = ui.get(w.id);
+          if (el.rankSelect) {
+            el.rankSelect.value = w.rank;
+            const mode = w.scoped ? "scoped" : "hip";
+            for (const b of el.modes.children)
+              b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+          } else {
+            for (const b of el.ranks.children)
+              b.setAttribute(
+                "aria-pressed",
+                String(Number(b.dataset.rank) === w.rank),
+              );
+          }
         }
         function syncControlsFromState() {
           syncSwitches();
@@ -2095,11 +2219,7 @@
             const el = ui.get(w.id);
             syncRivenControls(w);
             el.article.classList.toggle("off", !w.enabled);
-            for (const b of el.ranks.children)
-              b.setAttribute(
-                "aria-pressed",
-                String(Number(b.dataset.rank) === w.rank),
-              );
+            syncSpreadControls(w);
             if (el.barrel) el.barrel.value = w.barrel;
           }
           setPlaying(state.playing);
@@ -2125,20 +2245,19 @@
           };
         }
         function plotLayout() {
-          const cols =
-            state.view === "overlay"
-              ? 1
-              : rankColumns($("canvasWrap").clientWidth);
-          const rows =
-            state.view === "overlay" ? 1 : Math.ceil(RANK_COUNT / cols);
           const plotHeight =
             parseFloat(shell.style.getPropertyValue("--plot-height")) || 200;
-          return { cols, rows, height: Math.round(plotHeight) };
+          return {
+            ...rankGrid($("canvasWrap").clientWidth),
+            height: Math.round(plotHeight),
+          };
         }
-        function rankColumns(plotWidth) {
-          return compactLayout.matches
-            ? clamp(Math.floor(plotWidth / MIN_RANK_CELL_WIDTH), 1, RANK_COUNT)
-            : RANK_COUNT;
+        function rankGrid(plotWidth) {
+          const count = rankCount(sweepWeapon());
+          const cols = compactLayout.matches
+            ? clamp(Math.floor(plotWidth / MIN_RANK_CELL_WIDTH), 1, count)
+            : Math.ceil(count / Math.ceil(count / 7));
+          return { cols, rows: Math.ceil(count / cols) };
         }
         function plotCells() {
           const active = getActive();
@@ -2173,11 +2292,11 @@
                   },
                 ]
               : [];
-          const w = weapons.find((w) => w.id === state.sweep);
+          const w = sweepWeapon();
           const { cols, rows } = plotLayout(),
             cw = width / cols,
             ch = height / rows;
-          return Array.from({ length: RANK_COUNT }, (_, i) => ({
+          return Array.from({ length: rankCount(w) }, (_, i) => ({
             x: (i % cols) * cw,
             y: Math.floor(i / cols) * ch,
             w: cw,
@@ -2188,13 +2307,11 @@
         }
         function decorateCells() {
           const relevant =
-            state.view === "ranks"
-              ? [weapons.find((w) => w.id === state.sweep)]
-              : getActive();
+            state.view === "ranks" ? [sweepWeapon()] : getActive();
           const maxRadius = Math.max(
             DRONE_RADIUS_M,
             ...relevant.map((w) =>
-              radius(w.angle, state.view === "ranks" ? 5 : w.rank),
+              radius(w, state.view === "ranks" ? w.spreadMod.maxRank : w.rank),
             ),
           );
           for (const c of cells) {
@@ -2332,17 +2449,17 @@
               const w = c.weapons[0];
               text(
                 bg,
-                `${rankName(c.rank)}${c.rank < 0 ? " · no mod" : ` · +${Math.round(spreadBonus(c.rank) * 100)}%`}`,
+                `${rankName(c.rank)} · ${c.rank < 0 ? "no mod" : w.spreadMod.bonus(c.rank + 1)}`,
                 c.x + 17,
                 c.y + 24,
                 w.color,
                 12,
                 550,
               );
-              const rad = radius(w.angle, c.rank);
+              const rad = radius(w, c.rank);
               text(
                 bg,
-                `${fmt(w.angle * (1 + spreadBonus(c.rank)))}° max · Ø ${fmt(rad * 2)} m`,
+                `${angleLabel(w, spreadAngle(w, c.rank))} max · ${w.pattern === "horizontal" ? "" : "Ø "}${widthLabel(w, rad)}`,
                 c.x + 17,
                 c.y + 41,
                 "#a1afa5",
@@ -2362,7 +2479,26 @@
                 circle(bg, c.cx, c.cy, extent * f, "#25312b", [2, 5]);
               for (const w of c.weapons) {
                 const rank = c.overlay ? w.rank : c.rank,
-                  r = radius(w.angle, rank) * c.scale;
+                  r = radius(w, rank) * c.scale;
+                if (w.pattern === "horizontal") {
+                  const base = radius(w, -1) * c.scale;
+                  bg.strokeStyle = w.color + "aa";
+                  bg.beginPath();
+                  bg.moveTo(c.cx - r, c.cy);
+                  bg.lineTo(c.cx + r, c.cy);
+                  const baseline = new Path2D();
+                  for (const sign of [-1, 1]) {
+                    const edge = c.cx + sign * r;
+                    bg.moveTo(edge, c.cy - 5);
+                    bg.lineTo(edge, c.cy + 5);
+                    const x = c.cx + sign * base;
+                    baseline.moveTo(x, c.cy - 13);
+                    baseline.lineTo(x, c.cy + 13);
+                  }
+                  bg.stroke();
+                  c.baselinePaths.push({ path: baseline, color: w.color });
+                  continue;
+                }
                 circle(bg, c.cx, c.cy, r, w.color + "12", [], true);
                 if (w.model.spokes) {
                   const guides = new Path2D(),
@@ -2380,7 +2516,7 @@
                   bg.stroke(guides);
                 }
                 const baseline = new Path2D();
-                baseline.arc(c.cx, c.cy, radius(w.angle, -1) * c.scale, 0, TAU);
+                baseline.arc(c.cx, c.cy, radius(w, -1) * c.scale, 0, TAU);
                 c.baselinePaths.push({ path: baseline, color: w.color });
                 circle(bg, c.cx, c.cy, r, w.color + "cc");
               }
@@ -2395,8 +2531,8 @@
               bg.setLineDash([]);
               for (const w of c.weapons) {
                 const rank = c.overlay ? w.rank : c.rank,
-                  r = radius(w.angle, rank) * c.scale,
-                  base = radius(w.angle, -1) * c.scale;
+                  r = radius(w, rank) * c.scale,
+                  base = radius(w, -1) * c.scale;
                 bg.beginPath();
                 bg.moveTo(c.ox, c.oy);
                 bg.lineTo(c.ox + len, c.oy - r);
@@ -2429,9 +2565,11 @@
         }
         function drawDots(c, w) {
           const rank = c.overlay ? w.rank : c.rank,
-            r = radius(w.angle, rank) * c.scale,
-            angle = (w.angle * (1 + spreadBonus(rank)) * Math.PI) / 180,
-            stride = w.randomSpread ? 3 : 2;
+            r = radius(w, rank) * c.scale,
+            angle = (spreadAngle(w, rank) * Math.PI) / 180,
+            horizontal = w.pattern === "horizontal",
+            random = w.pattern === "random",
+            stride = horizontal ? 1 : random ? 3 : 2;
           const latest = w.shots.length - 1,
             paths = [new Path2D(), new Path2D(), new Path2D()];
           for (let s = 0; s < w.shots.length; s++) {
@@ -2440,16 +2578,19 @@
               path = paths[age === 0 ? 2 : age <= 2 ? 1 : 0],
               size = age === 0 ? 2 : 1.45;
             for (let i = 0; i < a.length; i += stride) {
-              const pelletRadius = w.randomSpread
+              const pelletRadius = random
                 ? state.distance * c.scale * Math.tan(a[i + 2] * angle)
                 : r;
+              const offset = horizontal
+                ? state.distance * c.scale * Math.tan(a[i] * angle)
+                : a[i] * pelletRadius;
               let x, y;
               if (state.projection === "impact") {
-                x = c.cx + a[i] * pelletRadius;
-                y = c.cy + a[i + 1] * pelletRadius;
+                x = c.cx + offset;
+                y = horizontal ? c.cy : c.cy + a[i + 1] * pelletRadius;
               } else {
                 x = c.ox + state.distance * c.scale;
-                y = c.oy - a[i] * pelletRadius;
+                y = c.oy - offset;
               }
               path.moveTo(x + size, y);
               path.arc(x, y, size, 0, TAU);
@@ -2482,9 +2623,12 @@
             el.pellets.textContent = fmt(w.model.pellets, 1);
             el.pps.textContent = fmt(w.model.pelletsPerSecond, 1);
             el.fireRate.textContent = fmt(w.model.fireRate, 2);
-            el.fireRate.title = "Calculated burst fire rate";
-            el.spread.textContent = fmt(w.model.halfAngle, 1) + "°";
-            el.diameter.textContent = fmt(w.model.radius * 2, 1) + " m";
+            el.fireRate.title =
+              w.burstSize > 1
+                ? `${fmt(w.model.fireRate * w.burstSize, 2)} rounds/sec before multishot`
+                : "Calculated burst fire rate";
+            el.spread.textContent = angleLabel(w, w.model.halfAngle);
+            el.diameter.textContent = widthLabel(w, w.model.radius);
             if (el.spokes) el.spokes.textContent = fmt(w.model.spokes, 0);
             el.distance.textContent = fmt(state.distance, 0) + " m";
             for (const { field, flag } of RIVEN_FIELDS)
@@ -2625,6 +2769,7 @@
           $("sweepWeapon").addEventListener("change", () => {
             state.sweep = $("sweepWeapon").value;
             syncViewControls();
+            fitWorkspace();
             requestPaint(true);
           });
           document.addEventListener("visibilitychange", schedule);
